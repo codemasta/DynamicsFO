@@ -1145,6 +1145,10 @@ _______
 
 Customization in Dynamics Finance and Operations (D365 F & O) is essential because it allows organizations to tailor the software to their specific business needs. While it offers a broad range of features and capabilities out of the box, no single solution can accommodate the unique processes and requirements of every business. 
 
+Development for finance and operations apps is extension-based and does not allow customizing base code and elements.
+
+An element in the Application Object Tree (AOT) can be extended and added to your project if you are referencing the model that contains the original element.
+
 Why needed ? 
 - Adaptation to unique business processes.
 - Competitive advantage.
@@ -1193,3 +1197,4 @@ _____
 
 Table Extension
 _____
+
