@@ -31,6 +31,13 @@ Develop an entity and enable it for data export => https://learn.microsoft.com/e
 
 https://github.com/PaulHeisterkamp
 
+Extensibility : https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/extensibility-home-page
+
+TRAINING : https://www.youtube.com/watch?v=MwlcRN-Y5dA&list=PLM0IzByElvm9H7qZ7_zoNtytLD-S4EO3h&index=1
+           https://www.youtube.com/@AliRazaZaidi/videos
+
+CHAIN OF COMMAND SERIES by Peter Ramer : https://www.youtube.com/watch?v=lNKn1Jyunvc&list=PLpBEaiNPXqUiiYJc85ntfAVf5vzbwFZXb
+
 FDD : Functional Design Document.
 
 What is FDD ? 
@@ -1195,6 +1202,352 @@ _____
 5. Then change the String Size from 12 to 14 then save and build
 6. So that's how we extend EDT which are basically the data types used on the UI,DB,Form etc.
 
-Table Extension
-_____
 
+TABLE EXTENSION
+_____
+Development for F&O apps is extension-based and does not allow customizing base code and elements. 
+
+An element in the Application Object Tree (AOT) can be extended and added to your project if you are referencing the model that contains the original element.
+
+With extensions, you can modify existing elements, extend source code by using class augmentation, and create event handlers.
+
+Tables and forms have many components, and they can be extended to add elements, such as fields or data sources or to add methods and event handlers.
+
+So you find the table you want to extend in the AOT, then right click to select *Create Extension*
+
+- Modify existing fields in a table through extension
+- Add fields to tables through extension
+- Add indexes to tables through extension
+- Add relations to tables through extension
+- Modify table properties through extension
+- Add methods to tables through extension
+
+# Chain of Command (CoC) notes
+
+**What it is**
+CoC lets you wrap a standard method in an extension class. Your code runs around the original, and `next` calls the next link in the chain, ending at the standard method. It is the main way to change standard behavior without overlayering.
+
+**Syntax**
+```xpp
+// Business: Posting must be blocked when an approval reference is missing above the
+// threshold, otherwise the journal would bypass internal financial controls.
+//
+// Technical: Wrapping validateWrite with CoC adds our rule without editing standard code,
+// and calling next first keeps every standard check running before ours.
+[ExtensionOf(tableStr(LedgerJournalTrans))]
+final class LedgerJournalTrans_Approval_Extension
+{
+    public boolean validateWrite()
+    {
+        boolean ret = next validateWrite();
+        if (ret && this.AmountCurDebit > MyApprovalParameters::threshold() && !this.MyApprovalRef)
+        {
+            ret = checkFailed("An approval reference is required above the threshold.");
+        }
+        return ret;
+    }
+}
+```
+
+**Rules**
+- The class must be `final`.
+- The class name should be `<Target>_<Suffix>_Extension`.
+- Use `[ExtensionOf(classStr(...))]`, `tableStr(...)`, `formStr(...)` or `formDataSourceStr(...)` depending on the target.
+- The wrapped method keeps the same name, parameters and return type.
+- You must call `next` unless you deliberately replace the behavior. The compiler warns when it is missing, and the method must not skip `next` conditionally.
+- `next` must not be inside a `try/catch/finally`, a loop or a conditional.
+- You can access instance members of the target with `this`. Protected members need the method to be wrapped as `protected` too.
+
+**What can be wrapped**
+- Public and protected methods, on classes, tables and forms.
+- Not `private` methods.
+- Not methods marked `[Wrappable(false)]` (and the reverse: a method can be made wrappable with `[Wrappable(true)]` on `final` methods).
+- Static methods work too, as long as the extension class declares them `static`.
+
+**What you can do**
+- Add code before and after `next`.
+- Read and change arguments before calling `next`.
+- Read and change the return value afterwards.
+- Add validation that blocks the action (`checkFailed`, `return false`).
+
+**Limits and pitfalls**
+- Several extensions can wrap the same method. They chain, and the order isn't guaranteed. Don't write code that assumes it runs first or last.
+- If standard code changes the method signature, your extension fails to compile on upgrade.
+- If you skip `next` you replace the behavior for every other extension in the chain too, which can break them.
+- Don't put heavy logic in frequently called methods such as `modifiedField`. That causes performance problems.
+- Requesting a wrappable method from Microsoft is possible when the one you need isn't available.
+
+**Order of preference in your team**
+1. A suitable delegate (subscribe with `[SubscribesTo]`).
+2. Chain of Command.
+3. Event handlers only where neither works. Pre/post handlers are for AX 2012 migration only.
+
+**Quick decision**
+- Need to observe an event only → delegate.
+- Need to change a result or block an action → CoC.
+
+I wrote this from general X++ knowledge, not from your team's coding standard. Check the rules above against your standard and Microsoft's Chain of Command documentation before you rely on them. In particular, check the `[Wrappable]` details and the naming convention.
+
+
+COC
+```x++
+[ExtensionOf(tableStr(CustTable))]  
+final class KokoCustTable_Extension
+{
+    void initValue()
+    {
+        this.KokoCustomerRating = "5";
+        this.KokoPreferredLanguage = "English";
+        
+        //this.message();
+        //this.message2();
+        //this.message3();
+
+        Info("Inside Extension before next. initValue method");    
+        next initValue();
+        Info("Inside Extension after next. initValue method");
+    }
+
+    public void message()
+    {
+        Info("Inside Extension message method");
+    }
+
+    protected void message2()
+    {
+        Info("Inside Extension message2 method");
+    }
+
+    private void message3()
+    {
+        Info("Inside Extension message3 method");
+    }
+
+}
+```
+
+# Event handler notes
+
+**What it is**
+An event handler is a static method that Visual Studio or the runtime calls when something happens. Unlike CoC, it doesn't wrap the original method. It reacts to an event.
+
+**Types**
+
+| Type | Attribute | Typical use |
+| --- | --- | --- |
+| Delegate subscriber | `[SubscribesTo(classStr(...), delegateStr(...))]` | React to an extension point Microsoft exposed on purpose |
+| Table data event | `[DataEventHandler(tableStr(...), DataEventType::...)]` | React to insert, update, delete, validate or field-level events |
+| Form event | `[FormEventHandler(formStr(...), FormEventType::...)]` | Form `Initialized`, `Closing` and so on |
+| Form control or datasource event | `[FormControlEventHandler(...)]` / `[FormDataSourceEventHandler(...)]` | Control `Clicked`, datasource `Written`, `Activated` |
+| Pre/post method handler | `[PreHandlerFor]` / `[PostHandlerFor]` | AX 2012 migration only under your team's rule |
+
+**Samples**
+
+```xpp
+// Business: Finance wants an audit entry whenever a journal line is written,
+// so month-end review can trace every change.
+//
+// Technical: A data event handler reacts after the insert without wrapping the method,
+// so it cannot block the write and does not depend on method order.
+class LedgerJournalTransEventHandlers
+{
+    [DataEventHandler(tableStr(LedgerJournalTrans), DataEventType::Inserted)]
+    public static void LedgerJournalTrans_onInserted(Common _sender, DataEventArgs _eventArgs)
+    {
+        LedgerJournalTrans trans = _sender as LedgerJournalTrans;
+        MyAuditLog::write(trans.JournalNum, trans.Voucher);
+    }
+}
+```
+
+```xpp
+// Business: Users must see a warning before closing a form with unfinished work.
+//
+// Technical: A form event handler hooks the Closing event without editing the form,
+// which keeps the customization upgrade-safe.
+class MyFormEventHandlers
+{
+    [FormEventHandler(formStr(LedgerJournalTable), FormEventType::Closing)]
+    public static void LedgerJournalTable_OnClosing(xFormRun _sender, FormEventArgs _e)
+    {
+        info("Check unfinished journal lines before closing.");
+    }
+}
+```
+
+**Rules**
+- The handler method must be `public static`.
+- The signature must match the event: `(Common _sender, DataEventArgs _eventArgs)` for table events, `(xFormRun _sender, FormEventArgs _e)` for form events.
+- Put handlers in a separate class, not in the table or form being extended.
+- Handlers can't stop the original method. A validate-type data event can set a result on its args, but behavior is limited. Use CoC if you need to block.
+- Several handlers can subscribe to the same event, and the order isn't guaranteed.
+
+**Pitfalls**
+- Events on `modifiedField` can fire in unexpected order relative to other logic. Test with real flows.
+- Handlers can't change the return value of the original method.
+- A handler adds hidden behavior that is harder to find than CoC. Name classes clearly and keep one purpose per handler.
+- Pre/post method handlers break easily when standard code changes, and your team limits them.
+
+**Your team's order of preference**
+1. A suitable delegate.
+2. Chain of Command.
+3. Event handlers only for cases neither covers. Table data events and form control events are the likeliest, but confirm with your standard.
+
+**Quick comparison with CoC**
+- Observe only, no control over the method → event handler or delegate.
+- Block, change arguments or change the result → CoC.
+
+I wrote this from general X++ knowledge. Check the signatures and your team's standard before relying on it, especially the data event and form event argument types.
+
+EventHandler
+```x++
+final class KokoCustTableEventHandler
+{
+    /// <summary>
+    ///
+    /// </summary>
+    /// <param name="args"></param>
+    [PreHandlerFor(tableStr(CustTable), tableMethodStr(CustTable, initValue))]
+    public static void CustTable_Pre_initValue(XppPrePostArgs args)
+    {
+        CustTable custTable = args.getThis() as CustTable;
+        custTable.KokoCustomerRating = "5";
+        custTable.KokoPreferredLanguage = "English";
+        Info("Inside PreHandlerFor method. CustTable_Pre_initValue");
+    }
+
+    /// <summary>
+    ///
+    /// </summary>
+    /// <param name="args"></param>
+    [PostHandlerFor(tableStr(CustTable), tableMethodStr(CustTable, initValue))]
+    public static void CustTable_Post_initValue(XppPrePostArgs args)
+    {
+        CustTable custTable = args.getThis() as CustTable;
+        custTable.KokoCustomerRating = "15";
+        custTable.KokoPreferredLanguage = "German";
+        Info("Inside PostHandlerFor method");
+    }
+
+}
+```
+
+# Table event notes
+
+**What they are**
+Table events are data event handlers. They are static methods that run when something happens to a table record, such as an insert, an update or a field change. They sit in your own class and don't wrap the table's methods. Your team's rule restricts pre/post method handlers, but this is a different kind of handler, so check your standard to confirm it's allowed.
+
+**Common events (`DataEventType::...`)**
+
+| Event | When it fires |
+| --- | --- |
+| `Inserting` / `Inserted` | Before / after the insert |
+| `Updating` / `Updated` | Before / after the update |
+| `Deleting` / `Deleted` | Before / after the delete |
+| `ValidatingWrite` / `ValidatedWrite` | During / after write validation (`validateWrite`) |
+| `ValidatingDelete` / `ValidatedDelete` | During / after delete validation |
+| `ValidatingField` / `ValidatedField` | During / after field validation (`validateField`) |
+| `ModifyingField` / `ModifiedField` | Before / after a field value changes in the UI or code |
+| `InitializingRecord` / `InitializedRecord` | When a new record is initialized (`initValue`) |
+
+**Sample: react after an insert**
+```xpp
+// Business: Finance wants an audit entry whenever a journal line is created,
+// so month-end review can trace who added what.
+//
+// Technical: A data event handler reacts after the insert. It does not wrap
+// insert(), so it cannot block the write and stays out of the transaction flow.
+class LedgerJournalTransTableEvents
+{
+    [DataEventHandler(tableStr(LedgerJournalTrans), DataEventType::Inserted)]
+    public static void LedgerJournalTrans_onInserted(Common _sender, DataEventArgs _eventArgs)
+    {
+        LedgerJournalTrans trans = _sender as LedgerJournalTrans;
+        MyAuditLog::write(trans.JournalNum, trans.Voucher);
+    }
+}
+```
+
+**Sample: validate and block a write**
+```xpp
+// Business: A journal line above the approval threshold needs an approval reference,
+// otherwise it would bypass internal financial controls.
+//
+// Technical: ValidatingWrite lets us set the validation result without touching
+// standard code. Setting the result to false makes validateWrite fail.
+class LedgerJournalTransValidation
+{
+    [DataEventHandler(tableStr(LedgerJournalTrans), DataEventType::ValidatingWrite)]
+    public static void LedgerJournalTrans_onValidatingWrite(Common _sender, DataEventArgs _eventArgs)
+    {
+        LedgerJournalTrans trans = _sender as LedgerJournalTrans;
+        ValidateEventArgs args = _eventArgs as ValidateEventArgs;
+
+        if (trans.AmountCurDebit > MyApprovalParameters::threshold() && !trans.MyApprovalRef)
+        {
+            args.parmValidateResult(checkFailed("An approval reference is required above the threshold."));
+        }
+    }
+}
+```
+
+**Sample: react to a field change**
+```xpp
+// Business: When the approval reference changes, the journal line's status must be reset
+// so a previously approved line cannot post with a new reference unreviewed.
+//
+// Technical: ModifiedField gives the field id, so one handler can cover several fields.
+[DataEventHandler(tableStr(LedgerJournalTrans), DataEventType::ModifiedField)]
+public static void LedgerJournalTrans_onModifiedField(Common _sender, DataEventArgs _eventArgs)
+{
+    LedgerJournalTrans trans = _sender as LedgerJournalTrans;
+    FieldModifiedEventArgs args = _eventArgs as FieldModifiedEventArgs;
+
+    if (args.parmFieldId() == fieldNum(LedgerJournalTrans, MyApprovalRef))
+    {
+        trans.MyApprovalStatus = MyApprovalStatus::None;
+    }
+}
+```
+
+**Rules**
+- The method must be `public static`.
+- Use `Common _sender` for the record and cast it to the table type.
+- The args type depends on the event. Validate events use `ValidateEventArgs`, and field events use `FieldModifiedEventArgs` or a similar type. Check the exact type in Application Explorer.
+- Keep the handler class separate from the table.
+
+**Table event or CoC on a table method?**
+- A table event reacts at a defined point and can't change the method's flow.
+- CoC on `insert`, `update` or `validateWrite` gives you control before and after `next`, and you can change the result.
+- Several handlers can subscribe to the same event, and the order isn't guaranteed.
+
+**Pitfalls**
+- Events on `ModifiedField` can fire in unexpected order. Test with real flows.
+- Don't put heavy logic in `Inserting` or `Updating`. They run inside the transaction.
+- Set-based operations such as `insert_recordset` and `update_recordset` can skip table events and method overrides. If your logic must always run, check whether the standard code uses set-based statements.
+- Validation handlers can't change the return value of other code. They only set a validation result.
+
+I wrote this from general X++ knowledge. Confirm the exact argument types and event names in Application Explorer on your version, and confirm your team allows table events, before relying on it.
+
+Table Event
+```x++
+final class KokoCustTableEvent
+{
+    
+    /// <summary>
+    ///
+    /// </summary>
+    /// <param name="sender"></param>
+    /// <param name="e"></param>
+    [DataEventHandler(tableStr(CustTable), DataEventType::InitializedRecord)]
+    public static void CustTable_onInitializedRecord(Common sender, DataEventArgs e)
+    {
+        CustTable custTable = sender as CustTable;
+        custTable.KokoCustomerRating = "5";
+        custTable.KokoPreferredLanguage = "English";    
+    }
+
+}
+```
+
+[structure](Images/structure.png)
